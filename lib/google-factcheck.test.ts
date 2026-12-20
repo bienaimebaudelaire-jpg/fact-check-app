@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { OFFICIAL_PUBLISHERS, buildSearchUrl, isOfficialPublisher, normalizeReviews, searchFactChecks } from './google-factcheck'
+import { OFFICIAL_PUBLISHERS, buildSearchUrl, isOfficialPublisher, mediaReviewKey, normalizeReviews, searchFactChecks } from './google-factcheck'
 
 const KEY = 'test-key'
 
@@ -80,6 +80,35 @@ describe('normalizeReviews', () => {
     expect(normalizeReviews([noRating, noUrl])).toEqual([])
   })
 
+  it('ne substitue jamais le titre de l’article à une affirmation absente', () => {
+    for (const text of [undefined, '', '  ']) {
+      expect(normalizeReviews([{ ...franceInfoClaim, text }])).toEqual([])
+    }
+  })
+
+  it('refuse les liens non HTTPS, hors liste ou incohérents avec le domaine déclaré', () => {
+    for (const url of [
+      'http://francetvinfo.fr/a',
+      'https://example.com/a',
+      'https://francetvinfo.fr.example.com/a',
+      'https://www.rfi.fr/a',
+      'https://francetvinfo.fr@evil.example/a',
+      'https://other@francetvinfo.fr/a',
+      'https://francetvinfo.fr:8443/a',
+      'javascript:alert(1)',
+    ]) {
+      const claim = { ...franceInfoClaim, claimReview: [{ ...franceInfoClaim.claimReview[0], url }] }
+      expect(normalizeReviews([claim])).toEqual([])
+    }
+  })
+
+  it('accepte les sous-domaines du média déclaré et refuse une langue explicitement non française', () => {
+    const review = { ...franceInfoClaim.claimReview[0], url: 'https://vraioufake.francetvinfo.fr/a' }
+    expect(normalizeReviews([{ ...franceInfoClaim, claimReview: [review] }])).toHaveLength(1)
+    expect(normalizeReviews([{ ...franceInfoClaim, claimReview: [{ ...review, languageCode: 'en' }] }])).toEqual([])
+    expect(normalizeReviews([{ ...franceInfoClaim, claimReview: [{ ...review, languageCode: 'fr-FR' }] }])).toHaveLength(1)
+  })
+
   it('utilise le site comme nom quand le média n’a pas de nom, et tolère une date absente', () => {
     const claim = { text: 'x', claimReview: [{ publisher: { site: 'france24.com' }, url: 'https://www.france24.com/fr/x', textualRating: 'Trompeur' }] }
     const [review] = normalizeReviews([claim])
@@ -97,9 +126,23 @@ describe('normalizeReviews', () => {
     const newer = { ...franceInfoClaim.claimReview[0], url: 'https://www.francetvinfo.fr/b', reviewDate: '2026-01-01T00:00:00Z' }
     const claims = [
       { text: 'a', claimReview: [older, newer] },
-      { text: 'a bis', claimReview: [newer] },
+      { text: 'a', claimReview: [newer] },
     ]
     expect(normalizeReviews(claims).map((r) => r.url)).toEqual(['https://www.francetvinfo.fr/b', 'https://www.francetvinfo.fr/a'])
+  })
+
+  it('conserve des affirmations et des notes distinctes même si elles partagent un article', () => {
+    const base = franceInfoClaim.claimReview[0]
+    const reviews = normalizeReviews([
+      { text: 'Affirmation A', claimReview: [base] },
+      { text: 'Affirmation B', claimReview: [{ ...base, textualRating: 'Vrai' }] },
+      { text: 'Affirmation A', claimReview: [{ ...base, textualRating: 'Nuancé' }] },
+      { text: 'Affirmation A', claimReview: [base] },
+    ])
+    expect(reviews.map((r) => [r.reviewedClaim, r.rating])).toEqual([
+      ['Affirmation A', 'Faux'], ['Affirmation B', 'Vrai'], ['Affirmation A', 'Nuancé'],
+    ])
+    expect(new Set(reviews.map(mediaReviewKey)).size).toBe(3)
   })
 })
 
@@ -139,6 +182,16 @@ describe('searchFactChecks', () => {
     const garbled = new Response('<html>oops', { status: 200 })
     const result = await searchFactChecks('q', { apiKey: KEY, fetch: vi.fn().mockResolvedValue(garbled) })
     expect(result.status).toBe('error')
+  })
+
+  it('traite un JSON malformé structurellement comme une erreur sans exposer son contenu', async () => {
+    for (const body of [null, [], 'oops', { claims: 'SECRET-123' }, { claims: [null] },
+      { claims: [{ text: 7 }] }, { claims: [{ claimReview: {} }] },
+      { claims: [{ claimReview: [{ textualRating: 12 }] }] }, { error: 'SECRET-123' }]) {
+      const result = await searchFactChecks('q', { apiKey: KEY, fetch: vi.fn().mockResolvedValue(jsonResponse(body)) })
+      expect(result.status).toBe('error')
+      expect(JSON.stringify(result)).not.toContain('SECRET-123')
+    }
   })
 
   it('ne laisse jamais la clé apparaître dans un message d’erreur', async () => {

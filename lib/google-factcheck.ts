@@ -10,6 +10,7 @@
 
 const ENDPOINT = 'https://factchecktools.googleapis.com/v1alpha1/claims:search'
 const PAGE_SIZE = 50
+const TIMEOUT_MS = 10_000
 export const MAX_QUERY_LENGTH = 500
 
 /**
@@ -74,44 +75,79 @@ export function buildSearchUrl(query: string, apiKey: string): string {
   return url.toString()
 }
 
-function hostOf(url: string): string | undefined {
+function officialDomain(site: string | undefined): string | undefined {
+  const host = site?.trim().toLowerCase().replace(/^www\./, '')
+  if (!host) return undefined
+  return OFFICIAL_PUBLISHERS.find(({ site: allowed }) => host === allowed || host.endsWith(`.${allowed}`))?.site
+}
+
+export function isOfficialPublisher(site: string | undefined): boolean {
+  return officialDomain(site) !== undefined
+}
+
+function articleUrl(raw: string): URL | undefined {
   try {
-    return new URL(url).hostname.replace(/^www\./, '')
+    const url = new URL(raw)
+    if (url.protocol !== 'https:' || url.username || url.password || url.port || !isOfficialPublisher(url.hostname)) return undefined
+    return url
   } catch {
     return undefined
   }
 }
 
-export function isOfficialPublisher(site: string | undefined): boolean {
-  if (!site) return false
-  const host = site.toLowerCase().replace(/^www\./, '')
-  return OFFICIAL_PUBLISHERS.some(({ site: allowed }) => host === allowed || host.endsWith(`.${allowed}`))
+/** Un article peut vérifier plusieurs affirmations, avec des notes différentes. */
+export function mediaReviewKey(review: MediaReview): string {
+  return JSON.stringify([review.url, review.reviewedClaim, review.claimant ?? '', review.rating])
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function optionalStrings(value: Record<string, unknown>, keys: string[]): boolean {
+  return keys.every((key) => value[key] === undefined || typeof value[key] === 'string')
+}
+
+function isApiClaimReview(value: unknown): value is ApiClaimReview {
+  if (!isRecord(value) || !optionalStrings(value, ['url', 'title', 'reviewDate', 'textualRating', 'languageCode'])) return false
+  return value.publisher === undefined || (isRecord(value.publisher) && optionalStrings(value.publisher, ['name', 'site']))
+}
+
+function isApiClaim(value: unknown): value is ApiClaim {
+  if (!isRecord(value) || !optionalStrings(value, ['text', 'claimant', 'claimDate'])) return false
+  return value.claimReview === undefined || (Array.isArray(value.claimReview) && value.claimReview.every(isApiClaimReview))
 }
 
 export function normalizeReviews(claims: ApiClaim[]): MediaReview[] {
-  const byUrl = new Map<string, MediaReview>()
+  const unique = new Map<string, MediaReview>()
   for (const claim of claims) {
+    const reviewedClaim = claim.text?.trim()
+    // Un titre d'article n'est pas nécessairement l'affirmation vérifiée (il peut la réfuter).
+    if (!reviewedClaim) continue
     for (const review of claim.claimReview ?? []) {
       const rating = review.textualRating?.trim()
-      const url = review.url?.trim()
-      // Sans verdict ou sans lien, on ne peut ni citer ni renvoyer vers le média : on écarte.
-      if (!rating || !url || byUrl.has(url)) continue
-      const site = review.publisher?.site?.trim() || hostOf(url)
-      if (!site || !isOfficialPublisher(site)) continue
-      byUrl.set(url, {
-        reviewedClaim: claim.text?.trim() || review.title?.trim() || '',
+      const url = review.url?.trim() ? articleUrl(review.url.trim()) : undefined
+      if (!rating || !url) continue
+      // Ne pas se fier uniquement à publisher.site : le lien cliquable doit lui aussi être officiel.
+      const site = review.publisher?.site?.trim().toLowerCase().replace(/^www\./, '') || url.hostname.replace(/^www\./, '')
+      if (officialDomain(site) !== officialDomain(url.hostname)) continue
+      if (review.languageCode && !/^fr(?:-[a-z0-9]+)*$/i.test(review.languageCode)) continue
+      const item: MediaReview = {
+        reviewedClaim,
         claimant: claim.claimant?.trim() || undefined,
         publisherName: review.publisher?.name?.trim() || site,
         publisherSite: site,
         rating,
         reviewDate: review.reviewDate || undefined,
-        url,
+        url: url.href,
         title: review.title?.trim() || undefined,
-      })
+      }
+      const key = mediaReviewKey(item)
+      if (!unique.has(key)) unique.set(key, item)
     }
   }
   const time = (r: MediaReview) => (r.reviewDate ? Date.parse(r.reviewDate) || 0 : 0)
-  return [...byUrl.values()].sort((a, b) => time(b) - time(a))
+  return [...unique.values()].sort((a, b) => time(b) - time(a))
 }
 
 export async function searchFactChecks(
@@ -120,7 +156,11 @@ export async function searchFactChecks(
 ): Promise<FactCheckSearchResult> {
   let response: Response
   try {
-    response = await fetchImpl(buildSearchUrl(query, apiKey), { headers: { Accept: 'application/json' } })
+    response = await fetchImpl(buildSearchUrl(query, apiKey), {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      redirect: 'error',
+    })
   } catch {
     // Le message d'origine peut contenir l'URL, donc la clé : on ne le propage pas.
     return { status: 'error', message: 'Le service de vérification est injoignable.' }
@@ -131,13 +171,16 @@ export async function searchFactChecks(
       : 'Le service de vérification a refusé la demande.'
     return { status: 'error', message }
   }
-  let body: { claims?: ApiClaim[] }
+  let body: unknown
   try {
-    body = (await response.json()) as { claims?: ApiClaim[] }
+    body = await response.json()
+    if (!isRecord(body) || 'error' in body) throw new Error('Invalid response')
+    const claims = body.claims === undefined ? [] : body.claims
+    if (!Array.isArray(claims) || !claims.every(isApiClaim)) throw new Error('Invalid claims')
+    const reviews = normalizeReviews(claims)
+    return reviews.length ? { status: 'found', reviews } : { status: 'none' }
   } catch {
     // Réponse illisible : on ne sait pas s'il y a des résultats, ce n'est donc pas « aucun résultat ».
     return { status: 'error', message: 'Le service de vérification a renvoyé une réponse illisible.' }
   }
-  const reviews = normalizeReviews(body?.claims ?? [])
-  return reviews.length ? { status: 'found', reviews } : { status: 'none' }
 }

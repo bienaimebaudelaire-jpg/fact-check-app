@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { ArrowUpRight, Check, Clipboard } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { VERDICTS } from '@/lib/factcheck-engine'
-import type { FactCheckSearchResult, MediaReview } from '@/lib/google-factcheck'
+import { mediaReviewKey, type FactCheckSearchResult, type MediaReview } from '@/lib/google-factcheck'
 
 function formatDate(iso?: string) {
   if (!iso) return undefined
@@ -58,7 +58,7 @@ export function Results({ claim, result, loading }: { claim: string; result: Fac
           {!loading && result?.status === 'none' && (
             <div className="mt-7 flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:gap-6">
               <VerdictStamp label={undetermined.label} color={undetermined.color} />
-              <p className="max-w-md text-base leading-7 text-ink">Aucun média public français n&rsquo;a publié de vérification sur ce sujet. Fact Check ne donne pas de verdict à sa place.</p>
+              <p className="max-w-md text-base leading-7 text-ink">Aucune vérification exploitable n&rsquo;a été trouvée dans les résultats consultés. Cela ne prouve ni que votre affirmation est vraie, ni qu&rsquo;elle est fausse.</p>
             </div>
           )}
 
@@ -72,8 +72,8 @@ export function Results({ claim, result, loading }: { claim: string; result: Fac
           {!loading && result?.status === 'found' && (
             <p className="mt-7 max-w-xl text-base leading-7 text-ink">
               {result.reviews.length === 1
-                ? 'Un média public a vérifié une affirmation proche. '
-                : `${result.reviews.length} vérifications de médias publics portent sur des affirmations proches. `}
+                ? 'La recherche a retourné une vérification publiée. '
+                : `La recherche a retourné ${result.reviews.length} fiches de vérification publiées. `}
               Chaque verdict ci-dessous concerne l&rsquo;affirmation citée au-dessus de lui, pas forcément votre phrase mot pour mot.
             </p>
           )}
@@ -83,7 +83,7 @@ export function Results({ claim, result, loading }: { claim: string; result: Fac
           <div className="border-t border-[var(--rule)] p-6 sm:p-10">
             <h3 className="font-display text-lg font-semibold text-ink">Vérifications publiées ({result.reviews.length})</h3>
             <ul className="mt-5 space-y-7">
-              {result.reviews.map((review) => <Review key={review.url} review={review} />)}
+              {result.reviews.map((review) => <Review key={mediaReviewKey(review)} review={review} />)}
             </ul>
           </div>
         )}

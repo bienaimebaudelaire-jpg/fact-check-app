@@ -122,7 +122,7 @@ export default function Home() {
             <div className="max-w-2xl space-y-3 text-sm leading-7 text-ink-soft">
               <p>Fact Check interroge l&rsquo;outil de recherche de vérifications de Google (Fact Check Tools), en français, et ne retient que les <strong className="font-semibold text-ink">médias publics français</strong> : {OFFICIAL_PUBLISHERS.map((p) => p.name).join(', ')}.</p>
               <p>Chaque verdict est celui du média, <strong className="font-semibold text-ink">recopié tel quel</strong>, à côté de l&rsquo;affirmation qu&rsquo;il a réellement vérifiée, qui peut être différente de votre phrase. Fact Check n&rsquo;ajoute aucun verdict de son côté.</p>
-              <p>Si aucun de ces médias n&rsquo;a vérifié le sujet, la réponse est &laquo;&nbsp;Impossible à déterminer&nbsp;&raquo;. C&rsquo;est une réponse honnête, pas un échec.</p>
+              <p>Si aucune vérification exploitable n&rsquo;est trouvée dans les résultats consultés, la réponse est &laquo;&nbsp;Impossible à déterminer&nbsp;&raquo;. La recherche n&rsquo;est pas exhaustive et ne prouve ni le vrai ni le faux.</p>
             </div>
           </div>
           <p className="mt-10 text-xs text-ink-soft">Méthode publique. Liste des médias retenus dans <code>lib/google-factcheck.ts</code>.</p>
