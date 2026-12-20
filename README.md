@@ -35,7 +35,12 @@ qui interroge l'API Google Fact Check Tools (`claims:search`, `languageCode=fr` 
   (`lib/google-factcheck.ts`) sont retenues.
 - Le verdict du média (`textualRating`) est affiché **tel quel**, avec son nom, sa date et le lien,
   à côté de l'affirmation qu'il a réellement vérifiée. Aucun verdict global n'est calculé.
-- Aucun résultat retenu : « Impossible à déterminer ». Panne ou quota : « Vérification indisponible »
+- Seuls les résultats accompagnés d'une affirmation explicite, d'un verdict et d'un lien HTTPS sur
+  le domaine officiel correspondant au média sont retenus. Le titre n'est jamais substitué à
+  l'affirmation ; plusieurs affirmations vérifiées dans un même article restent distinctes.
+- Aucun résultat exploitable dans les résultats consultés : « Impossible à déterminer ».
+  La recherche ne parcourt que la première page et ne prouve ni l'absence de vérifications ailleurs
+  ni la vérité de l'affirmation. Panne, quota ou réponse malformée : « Vérification indisponible »
   (ce n'est pas un verdict).
 - Le moteur à 7 verdicts (`lib/factcheck-engine.ts`) et `lib/automaton-prep.ts` restent en place,
   mais l'interface ne les utilise plus.

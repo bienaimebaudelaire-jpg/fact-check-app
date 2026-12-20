@@ -44,4 +44,12 @@ describe('GET /api/verifier', () => {
     expect(response.status).toBe(502)
     expect(await response.text()).not.toContain('SECRET-KEY')
   })
+
+  it('répond 502 sans cache sur une réponse Google JSON structurellement invalide', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"claims":[null]}', { status: 200 })))
+    const response = await call('vaccin')
+    expect(response.status).toBe(502)
+    expect(response.headers.get('Cache-Control')).toBe('no-store')
+    expect((await response.json()).status).toBe('error')
+  })
 })
